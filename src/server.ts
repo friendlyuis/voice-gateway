@@ -53,7 +53,10 @@ export interface GatewayServer {
   close: () => Promise<void>;
 }
 
-export async function startServer(config: GatewayConfig = loadConfig()): Promise<GatewayServer> {
+export async function startServer(
+  config: GatewayConfig = loadConfig(),
+  opts: { log?: (line: string) => void } = {},
+): Promise<GatewayServer> {
   const sessions = new Map<string, LiveSession>();
   const authed = (req: IncomingMessage): boolean => !config.key || bearer(req) === config.key;
 
@@ -93,7 +96,7 @@ export async function startServer(config: GatewayConfig = loadConfig()): Promise
             return;
           }
           const session = new LiveSession(
-            { config, tts: makeTtsFor(config.tts), stt: makeSttFor(config.stt) },
+            { config, tts: makeTtsFor(config.tts), stt: makeSttFor(config.stt), log: opts.log },
             { model, instructions: body.session?.instructions, voice: body.session?.audio?.output?.voice, sdp },
           );
           sessions.set(session.id, session);

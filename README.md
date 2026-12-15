@@ -68,6 +68,17 @@ and numeric `offset_ms`, plus a clean `session.close` → `session.closed`.
 | `VG_STT_MODEL` | `base.en` | faster-whisper model name. |
 | `VG_SILENCE_MS` | `600` | Silence that ends a user segment. |
 | `VG_MIN_SPEECH_MS` | `200` | Voiced audio required before a segment counts. |
+| `VG_VOICE_MAP` | *(empty)* | Bot voice → Chatterbox voice, comma-separated `from=to` pairs, e.g. `marin=chatterbox-marin,cedar=chatterbox-cedar`. |
+| `VG_VOICE_DEFAULT` | `default` | Chatterbox voice used for names the map does not cover (the fallback is logged). |
+
+### Per-bot voices
+
+MausBot's live settings are per-bot, so the voice that arrives in
+`session.audio.output.voice` is **that bot's** voice name. The gateway honours it: a name in
+`VG_VOICE_MAP` is spoken by the mapped Chatterbox voice; any other name falls back to
+`VG_VOICE_DEFAULT` and logs a line saying so. One gateway, every agent, no per-bot deploys.
+The smoke test runs two mapped voices and asserts the spoken audio differs, plus the
+unmapped fallback and its log line.
 
 Swapping engines is config only: point `VG_TTS_URL` at any OpenAI-compatible speech server
 (LocalAI, a hosted TTS) or flip `VG_TTS_ENGINE=stub`; same for `VG_STT_*`.

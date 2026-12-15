@@ -25,6 +25,27 @@ export interface GatewayConfig {
   silenceMs: number;
   /** Minimum voiced ms before a segment counts as speech. */
   minSpeechMs: number;
+  /**
+   * Bot voice name → Chatterbox voice id. MausBot's live settings are per-bot, so the voice
+   * that arrives in session.audio.output.voice is that bot's voice; the map says which
+   * Chatterbox voice speaks it. Unmapped names fall back to voiceDefault (and are logged).
+   */
+  voiceMap: Record<string, string>;
+  /** Chatterbox voice used when the session voice is unmapped. */
+  voiceDefault: string;
+}
+
+/** "marin=chatterbox-marin,cedar=chatterbox-cedar" → { marin: "chatterbox-marin", … }. */
+function parseVoiceMap(raw: string | undefined): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const pair of (raw ?? "").split(",")) {
+    const eq = pair.indexOf("=");
+    if (eq <= 0) continue;
+    const from = pair.slice(0, eq).trim();
+    const to = pair.slice(eq + 1).trim();
+    if (from && to) map[from] = to;
+  }
+  return map;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig {
@@ -47,5 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     },
     silenceMs: int(env.VG_SILENCE_MS, 600),
     minSpeechMs: int(env.VG_MIN_SPEECH_MS, 200),
+    voiceMap: parseVoiceMap(env.VG_VOICE_MAP),
+    voiceDefault: env.VG_VOICE_DEFAULT ?? "default",
   };
 }

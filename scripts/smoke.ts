@@ -48,13 +48,13 @@ function post(url: string, key: string | null, body: unknown): Promise<{ status:
   }).then(async (response) => ({ status: response.status, json: (await response.json()) as Record<string, unknown> }));
 }
 
-function sessionBody(model: string, sdp: string): unknown {
+function sessionBody(model: string, sdp: string, voice?: string): unknown {
   return {
     session: {
       model,
       instructions: "smoke test instructions",
       delegation: { type: "client" },
-      audio: { output: { voice: "marin" } },
+      audio: { output: { voice: voice ?? "marin" } },
       client: {
         data_channel: {
           allowed_client_events: ["session.close"],
@@ -74,14 +74,17 @@ function sessionBody(model: string, sdp: string): unknown {
 }
 
 async function main(): Promise<void> {
+  const logLines: string[] = [];
   const config = loadConfig({
     ...process.env,
     VG_PORT: "0",
     VG_KEY: KEY,
     VG_TTS_ENGINE: "stub",
     VG_STT_ENGINE: "stub",
+    VG_VOICE_MAP: "marin=chatterbox-marin,cedar=chatterbox-cedar",
+    VG_VOICE_DEFAULT: "chatterbox-default",
   });
-  const server = await startServer(config);
+  const server = await startServer(config, { log: (line) => logLines.push(line) });
   const base = `http://127.0.0.1:${server.port}`;
   const checks: string[] = [];
 
@@ -177,6 +180,57 @@ async function main(): Promise<void> {
   const inputDelta = events.find((e) => e.type === "session.input_transcript.delta") as { delta?: string } | undefined;
   assert.ok(inputDelta?.delta?.includes("fridge list"), "input transcript must carry the utterance");
   checks.push("(c) utterance → input transcript + delegation.created{target:client, offset_ms} ok");
+
+  // (d) per-bot voices: every MausBot agent has its own voice name in session.audio.output.voice.
+  // Mapped voices resolve through VG_VOICE_MAP and speak different audio; an unmapped name
+  // falls back to VG_VOICE_DEFAULT and the fallback is logged.
+  const voicedIds: string[] = [];
+  for (const [voice, expected] of [
+    ["marin", "chatterbox-marin"],
+    ["cedar", "chatterbox-cedar"],
+    ["some-bot-voice", "chatterbox-default"],
+  ] as const) {
+    const made = await post(`${base}/v1/live/sessions`, KEY, sessionBody("", STUB_OFFER, voice));
+    assert.equal(made.status, 200, `voice session ${voice} must create`);
+    const id = ((made.json as { session?: { id?: string } }).session?.id) ?? "";
+    const session = server.sessions.get(id);
+    assert.ok(session, "voice session must be registered");
+    assert.equal(session.requestedVoice, voice, "requested voice must be preserved verbatim");
+    assert.equal(session.voice, expected, `voice ${voice} must resolve to ${expected}`);
+    voicedIds.push(id);
+  }
+  assert.ok(
+    logLines.some((line) => line.includes("some-bot-voice") && line.includes("chatterbox-default")),
+    "unmapped voice must be logged with its fallback",
+  );
+
+  const speakAndCollect = async (id: string): Promise<string> => {
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/v1/live/sessions/${id}/attach`, {
+      headers: { authorization: `Bearer ${KEY}` },
+    });
+    await new Promise<void>((resolve) => ws.on("open", () => resolve()));
+    const delta = new Promise<string>((resolve) => {
+      const timer = setTimeout(() => resolve(""), 5000);
+      ws.on("message", (data) => {
+        const msg = JSON.parse(data.toString()) as { type?: string; delta?: string };
+        if (msg.type === "session.output_audio.delta") {
+          clearTimeout(timer);
+          resolve(msg.delta ?? "");
+        }
+      });
+    });
+    ws.send(
+      JSON.stringify({ type: "session.commentary.append", delegation_id: null, content: "same line both voices", event_id: `voice-${id}` }),
+    );
+    const audio = await delta;
+    ws.close();
+    return audio;
+  };
+  const audioMarin = await speakAndCollect(voicedIds[0]);
+  const audioCedar = await speakAndCollect(voicedIds[1]);
+  assert.ok(audioMarin.length > 0 && audioCedar.length > 0, "both mapped voices must speak");
+  assert.notEqual(audioMarin, audioCedar, "two mapped voices must produce different audio");
+  checks.push("(d) voice map: mapped voices resolve + differ in audio; unmapped falls back (logged) ok");
 
   // Clean close: session.close command ends the session with usage + reason.
   ws.send(JSON.stringify({ type: "session.close" }));

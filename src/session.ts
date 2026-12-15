@@ -21,12 +21,17 @@ export interface SessionDeps {
   tts: TtsEngine;
   stt: SttEngine;
   now?: () => number;
+  /** Where the session logs (voice-map fallbacks and friends). Defaults to console.log. */
+  log?: (line: string) => void;
 }
 
 export class LiveSession {
   readonly id: string;
   readonly model: string;
   readonly instructions: string;
+  /** The voice MausBot asked for, verbatim (that bot's voice name). */
+  readonly requestedVoice: string;
+  /** The voice the TTS engine will use after the VG_VOICE_MAP lookup. */
   readonly voice: string;
   private readonly t0: number;
   private peer: PeerHandles | null = null;
@@ -48,7 +53,20 @@ export class LiveSession {
     this.id = randomUUID();
     this.model = body.model ?? "";
     this.instructions = body.instructions ?? "";
-    this.voice = body.voice ?? deps.config.tts.voice;
+    this.requestedVoice = body.voice ?? "";
+    // Per-bot voices: MausBot sends the bot's own voice name; the config map says which
+    // Chatterbox voice speaks it. Unmapped names fall back to the default, logged.
+    const mapped = deps.config.voiceMap[this.requestedVoice];
+    if (!this.requestedVoice) {
+      this.voice = deps.config.tts.voice;
+    } else if (mapped) {
+      this.voice = mapped;
+    } else {
+      this.voice = deps.config.voiceDefault;
+      (deps.log ?? ((line: string) => console.log(line)))(
+        `[voice-gateway] voice "${this.requestedVoice}" is not in VG_VOICE_MAP; falling back to default "${this.voice}"`,
+      );
+    }
     this.t0 = (deps.now ?? (() => Date.now()))();
     this.gate = new SilenceGate(deps.config.silenceMs, deps.config.minSpeechMs);
     this.usageTimer = setInterval(() => this.emit({ type: "session.usage.updated", usage: { seconds: this.seconds() } }), 30_000);

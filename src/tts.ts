@@ -66,13 +66,23 @@ export function sineWav(seconds: number, hz: number, sampleRate = 16000): Buffer
 
 export class StubTts implements TtsEngine {
   readonly name = "stub";
-  async synthesize(input: string): Promise<SpeechResult> {
+  async synthesize(input: string, voice = ""): Promise<SpeechResult> {
     // One second per input word, deterministic — enough to prove audio flows.
     const seconds = Math.min(4, Math.max(0.25, input.trim().split(/\s+/).filter(Boolean).length * 0.25));
-    const bytes = sineWav(seconds, 220);
+    const bytes = sineWav(seconds, voiceHz(voice));
     const wav = wavPcm(bytes);
     return { bytes, contentType: "audio/wav", pcm: wav?.pcm ?? null };
   }
+}
+
+/**
+ * A stable pitch per voice id, so two voices produce audibly (and byte-wise) different
+ * stub audio — what the smoke test asserts for the voice map.
+ */
+export function voiceHz(voice: string): number {
+  let h = 7;
+  for (let i = 0; i < voice.length; i++) h = (h * 31 + voice.charCodeAt(i)) >>> 0;
+  return 180 + (h % 140);
 }
 
 export class OpenAiTts implements TtsEngine {
